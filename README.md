@@ -40,6 +40,13 @@ count next to it when there are changes (e.g. `+3 ~2 ?1` for 3 added, 2
 modified, 1 untracked) -- so you don't need to switch to Source Control just
 to see whether you're clean or what's changed.
 
+**Unsaved changes** are never dropped silently: closing a tab or quitting
+asks whether to save or discard them first. A file modified outside puka (a
+`git checkout`, another editor, ...) reloads by itself within a couple of
+seconds if its tab has no unsaved changes; if it does, saving asks which
+version to keep. Saving preserves the file's permissions and writes through
+symlinks.
+
 **Syntax highlighting** (VSCode Dark+-approximating colors) works for C, C++,
 Python, JavaScript, TypeScript, TSX, JSON, and Bash, detected by file
 extension (`.h`/`.hpp` resolve to C++). Unrecognized extensions open and edit
@@ -167,6 +174,9 @@ the Actions tab and pick `major`/`minor`/`patch` instead of `auto`.
 | Open file diff vs. HEAD (Source Control) | `Enter` |
 | Open file directly, no diff (Source Control) | `Shift+Enter` or `o` |
 | Close the file diff view | `Escape` |
+| Save / discard, then close or quit (unsaved changes dialog) | `s` / `d` |
+| Overwrite / reload (file changed on disk dialog) | `o` / `r` |
+| Cancel either dialog | `Escape` |
 | Show keyboard shortcuts | `F1` |
 
 A few of these diverge from VSCode's literal defaults on purpose: terminals

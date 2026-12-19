@@ -23,16 +23,29 @@ class ShortcutsPopup : public ftxui::ComponentBase {
 
   ftxui::Element OnRender() override;
   bool OnEvent(ftxui::Event event) override;
-  // No children to derive this from (ComponentBase's default Focusable() is
-  // "true if any child is") -- without this override, the Container::Tab
-  // inside ftxui::Modal never considers itself Focused() while showing this
-  // popup, and OnEvent never reaches it, so no key could ever close it.
+  // Kept explicit even though the filter input child would now make the
+  // default (ComponentBase's Focusable() is "true if any child is") agree --
+  // without this, the Container::Tab inside ftxui::Modal never considers
+  // itself Focused() while showing this popup, and OnEvent never reaches it,
+  // so no key could ever close it.
   bool Focusable() const override { return true; }
 
  private:
+  // Search sits above the list and owns typed characters; List owns
+  // Up/Down navigation of the (possibly filtered) rows. Mirrors SearchView's
+  // Query/Results split.
+  enum class Region { Search, List };
+
+  // Indices into shortcuts_ that match filter_, in display order.
+  std::vector<int> FilteredIndices() const;
+
   std::vector<ShortcutEntry> shortcuts_;
   bool* show_;
   int selected_ = 0;
+  Region region_ = Region::Search;
+
+  std::string filter_;
+  ftxui::Component filter_input_;
 };
 
 }  // namespace puka

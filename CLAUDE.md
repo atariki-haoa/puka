@@ -43,15 +43,16 @@ puka_search  (SearchService)                    — no deps
 puka_syntax  (LanguageRegistry, Highlighter,     — ftxui, tree-sitter core + grammars
               Theme)
 puka_editor  (Buffer, Document,                 — puka_syntax
-              DocumentManager)
+              DocumentManager, Utf8)
 puka_git     (GitService)                       — libgit2 (PRIVATE — no <git2/...> leaks past GitService.cpp)
 puka_keys    (CommandRegistry, KeymapDefaults)  — ftxui
 puka_ui      (Icons, FileTreeView, EditorView,  — puka_editor, puka_fs, puka_syntax, puka_search, puka_git
               SearchView, SourceControlView,
-              ScmTree, DiffView, GitStatusBadge,
+              ScmTree, DiffView, ConfirmDialog,
+              TabStops, GitStatusBadge,
               Sidebar, Layout, StatusBar,
               ShortcutsPopup)
-puka_app     (Application)                      — puka_ui, puka_editor, puka_keys, puka_fs, puka_search, puka_git
+puka_app     (Application, SaveFlow)            — puka_ui, puka_editor, puka_keys, puka_fs, puka_search, puka_git
 ```
 
 `main.cpp` only parses argv, calls `InitGitLibrary()`/`ShutdownGitLibrary()`, and hands off to
@@ -81,11 +82,16 @@ either kind of shortcut without also updating the popup is an incomplete change.
 ### Editor core
 
 - `Buffer` (`src/editor/Buffer.hpp`) is line-based, byte-oriented storage (not codepoint-aware — `col` is a
-  byte offset) so it's tree-sitter-edit-compatible without a rewrite. It owns its own undo/redo stacks as
+  byte offset) so it's tree-sitter-edit-compatible without a rewrite. Anything that moves or deletes by
+  "one character" must step with the helpers in `Utf8.hpp`, never `col ± 1`. It owns its own undo/redo stacks as
   `EditRecord`s and returns a `BufferEdit` delta from every mutation.
 - `Document` (`src/editor/Document.hpp`) pairs a `Buffer` with a `Cursor` and an optional `Highlighter`
   (`nullptr` for unrecognized extensions — a clean no-op, not an error). `Document::Save()` writes to a temp
-  file and renames over the original for atomicity.
+  file and renames over the original for atomicity, and refuses (`SaveResult::ChangedOnDisk`) to overwrite
+  a version written outside puka unless told to.
+- `SaveFlow` (`src/app/SaveFlow.hpp`) is the only path for saving, closing a tab or quitting — it's what asks
+  before losing unsaved changes. Don't call `Document::Save()`/`DocumentManager::CloseActive()` directly
+  from a command.
 - `DocumentManager` owns all open tabs. Returned `Document*` pointers are invalidated by any call that can
   add/remove documents (`OpenFile`/`CloseActive`) — re-fetch via `Active()` rather than caching across those
   calls.

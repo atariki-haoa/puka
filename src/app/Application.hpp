@@ -9,9 +9,11 @@
 
 #include <ftxui/component/screen_interactive.hpp>
 
+#include "app/SaveFlow.hpp"
 #include "editor/DocumentManager.hpp"
 #include "git/GitService.hpp"
 #include "keys/CommandRegistry.hpp"
+#include "ui/ConfirmDialog.hpp"
 #include "ui/DiffView.hpp"
 #include "ui/EditorView.hpp"
 #include "ui/FileTreeView.hpp"
@@ -32,10 +34,10 @@ class Application {
   void RefreshGitStatus();
   void OpenDiff(const std::filesystem::path& path);
 
-  // Wakes the otherwise purely input-driven FTXUI loop on an interval so both
-  // git status (ahead/behind vs. upstream) and the Explorer tree (files/
-  // folders created or removed outside puka, e.g. `mkdir` from another
-  // terminal) stay live without a keypress -- see StartPollThread's doc
+  // Wakes the otherwise purely input-driven FTXUI loop on an interval so git
+  // status (ahead/behind vs. upstream), the Explorer tree (files/folders
+  // created or removed outside puka, e.g. `mkdir` from another terminal) and
+  // open tabs without unsaved changes stay live without a keypress -- see StartPollThread's doc
   // comment in Application.cpp for why the thread itself never touches
   // libgit2 or the filesystem directly.
   void StartPollThread();
@@ -65,6 +67,10 @@ class Application {
   bool show_diff_ = false;
 
   bool show_shortcuts_ = false;
+
+  std::shared_ptr<ConfirmDialog> confirm_dialog_;
+  bool show_confirm_ = false;
+  std::unique_ptr<SaveFlow> save_flow_;
 };
 
 }  // namespace puka

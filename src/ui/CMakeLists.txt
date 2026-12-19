@@ -6,6 +6,8 @@ add_library(puka_ui STATIC
   SourceControlView.cpp
   ScmTree.cpp
   DiffView.cpp
+  ConfirmDialog.cpp
+  TabStops.cpp
   GitStatusBadge.cpp
   Sidebar.cpp
   Layout.cpp

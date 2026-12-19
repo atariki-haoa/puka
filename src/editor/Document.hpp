@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -13,13 +14,33 @@
 
 namespace puka {
 
+enum class SaveResult {
+  Saved,
+  ChangedOnDisk,  // nothing written -- see Document::ChangedOnDisk()
+  Failed,
+};
+
+// What Save() does when the file was modified outside puka since it was last
+// read or written here.
+enum class ExternalChanges { Keep, Overwrite };
+
 class Document {
  public:
   static std::optional<Document> Open(const std::filesystem::path& path);
 
   // Writes to a temp file in the same directory then renames over the
   // original -- atomic, so a crash mid-save never leaves a half-written file.
-  bool Save();
+  // Keeps the original's permissions, and writes through symlinks.
+  SaveResult Save(ExternalChanges policy = ExternalChanges::Keep);
+
+  // True if the file was modified outside puka since it was last read or
+  // written here. False if it was deleted: there's nothing to lose by saving.
+  bool ChangedOnDisk() const;
+  // Replaces the buffer (and drops its undo history, which wouldn't apply to
+  // the new content) with what's on disk, keeping the cursor as close as
+  // possible to where it was. Returns false, changing nothing, if the file
+  // can't be read.
+  bool Reload();
 
   const std::filesystem::path& path() const { return path_; }
   std::string DisplayName() const;
@@ -84,14 +105,26 @@ class Document {
   bool Redo();
 
  private:
+  // Cheap fingerprint of the file's on-disk version.
+  struct DiskStamp {
+    std::filesystem::file_time_type modified;
+    std::uintmax_t size;
+    bool operator==(const DiskStamp&) const = default;
+  };
+  static std::optional<DiskStamp> StampOf(const std::filesystem::path& path);
+
   Document(std::filesystem::path path, std::string content);
 
   // Shared by the Move* overloads above: anchors the selection at the
   // current cursor position on the first extend, or drops it on a plain
   // move. Must be called BEFORE the cursor itself moves.
   void UpdateSelectionAnchor(bool extend_selection);
+  // Moves to `row` keeping the character (not byte) column, so the cursor
+  // never lands inside a multi-byte character. Precondition: row exists.
+  void MoveToRow(size_t row);
 
   std::filesystem::path path_;
+  std::optional<DiskStamp> disk_stamp_;  // as of the last read/write from here
   Buffer buffer_;
   Cursor cursor_;
   std::optional<Cursor> selection_anchor_;

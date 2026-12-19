@@ -6,6 +6,8 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/terminal.hpp>
 
+#include "ui/TabStops.hpp"
+
 namespace puka {
 using namespace ftxui;
 
@@ -28,7 +30,8 @@ Element Side(bool present, int lineno, const std::string& text_content, bool cha
              int col_width) {
   Element gutter = text(present ? std::to_string(lineno) : "") | size(WIDTH, EQUAL, kGutterWidth) |
                    dim;
-  Element body = text(present ? text_content : "") | size(WIDTH, EQUAL, col_width);
+  int column = 0;
+  Element body = text(present ? ExpandTabs(text_content, column) : "") | size(WIDTH, EQUAL, col_width);
   if (present && changed) body = body | color(is_old ? Color::Red : Color::Green);
   return hbox({gutter, text(" "), body});
 }
