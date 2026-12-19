@@ -6,6 +6,14 @@ add_executable(test_document_selection test_document_selection.cpp)
 target_link_libraries(test_document_selection PRIVATE puka_editor)
 add_test(NAME test_document_selection COMMAND test_document_selection)
 
+add_executable(test_document_editing test_document_editing.cpp)
+target_link_libraries(test_document_editing PRIVATE puka_editor)
+add_test(NAME test_document_editing COMMAND test_document_editing)
+
+add_executable(test_document_save test_document_save.cpp)
+target_link_libraries(test_document_save PRIVATE puka_editor)
+add_test(NAME test_document_save COMMAND test_document_save)
+
 add_executable(test_clipboard_osc52 test_clipboard_osc52.cpp)
 target_link_libraries(test_clipboard_osc52 PRIVATE puka_clipboard)
 add_test(NAME test_clipboard_osc52 COMMAND test_clipboard_osc52)
@@ -29,3 +37,23 @@ add_test(NAME test_search_parsing COMMAND test_search_parsing)
 add_executable(test_git_status_mapping test_git_status_mapping.cpp)
 target_link_libraries(test_git_status_mapping PRIVATE puka_git)
 add_test(NAME test_git_status_mapping COMMAND test_git_status_mapping)
+
+add_executable(test_confirm_dialog test_confirm_dialog.cpp)
+target_link_libraries(test_confirm_dialog PRIVATE puka_ui)
+add_test(NAME test_confirm_dialog COMMAND test_confirm_dialog)
+
+add_executable(test_save_flow test_save_flow.cpp)
+target_link_libraries(test_save_flow PRIVATE puka_app)
+add_test(NAME test_save_flow COMMAND test_save_flow)
+
+add_executable(test_editor_view test_editor_view.cpp)
+target_link_libraries(test_editor_view PRIVATE puka_ui)
+add_test(NAME test_editor_view COMMAND test_editor_view)
+
+add_executable(test_diff_view test_diff_view.cpp)
+target_link_libraries(test_diff_view PRIVATE puka_ui)
+add_test(NAME test_diff_view COMMAND test_diff_view)
+
+add_executable(test_file_tree_view test_file_tree_view.cpp)
+target_link_libraries(test_file_tree_view PRIVATE puka_ui)
+add_test(NAME test_file_tree_view COMMAND test_file_tree_view)

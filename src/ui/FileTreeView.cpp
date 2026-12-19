@@ -8,6 +8,7 @@
 #include <ftxui/component/mouse.hpp>
 #include <ftxui/dom/elements.hpp>
 
+#include "editor/Utf8.hpp"
 #include "git/GitService.hpp"
 #include "ui/GitStatusBadge.hpp"
 #include "ui/Icons.hpp"
@@ -136,7 +137,7 @@ bool FileTreeView::OnEvent(Event event) {
       return true;
     }
     if (event == Event::Backspace) {
-      if (!new_file_name_.empty()) new_file_name_.pop_back();
+      new_file_name_.resize(PrevCodepoint(new_file_name_, new_file_name_.size()));
       return true;
     }
     if (event.is_character()) {

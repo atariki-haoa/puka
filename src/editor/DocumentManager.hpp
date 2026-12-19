@@ -21,6 +21,10 @@ class DocumentManager {
   // dispatch.
   void SetActiveIndex(size_t index);
 
+  // Picks up edits made outside puka (a `git checkout`, another editor...) in
+  // every tab that has no unsaved changes of its own to lose.
+  void ReloadUnmodifiedFromDisk();
+
   Document* Active();
   const std::vector<Document>& documents() const { return docs_; }
   size_t active_index() const { return active_; }

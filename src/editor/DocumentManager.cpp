@@ -41,6 +41,12 @@ void DocumentManager::SetActiveIndex(size_t index) {
   if (index < docs_.size()) active_ = index;
 }
 
+void DocumentManager::ReloadUnmodifiedFromDisk() {
+  for (auto& doc : docs_) {
+    if (!doc.dirty() && doc.ChangedOnDisk()) doc.Reload();
+  }
+}
+
 Document* DocumentManager::Active() {
   if (docs_.empty()) return nullptr;
   return &docs_[active_];

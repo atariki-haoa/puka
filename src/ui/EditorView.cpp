@@ -10,7 +10,9 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/terminal.hpp>
 
+#include "editor/Utf8.hpp"
 #include "syntax/Theme.hpp"
+#include "ui/TabStops.hpp"
 
 namespace puka {
 using namespace ftxui;
@@ -68,11 +70,12 @@ std::vector<Fragment> SpliceRange(std::vector<Fragment> fragments, size_t start,
 // mutually exclusive per row, same as before: a match on the cursor's own
 // row (always true right after a search jump, since that's what moves the
 // cursor there) shows the match highlight instead of the inverted cursor.
-Element RenderLine(const Document& doc, size_t row, bool is_current,
+// `line_start_byte` is the row's ByteOffset, passed in because computing it
+// walks every line above.
+Element RenderLine(const Document& doc, size_t row, size_t line_start_byte, bool is_current,
                     std::optional<std::pair<size_t, size_t>> match_range,
                     std::optional<std::pair<size_t, size_t>> selection_range_on_row) {
   std::string_view line_text = doc.buffer().Line(row);
-  size_t line_start_byte = doc.buffer().ByteOffset(row, 0);
 
   std::vector<Fragment> fragments;
   size_t pos = 0;
@@ -112,16 +115,17 @@ Element RenderLine(const Document& doc, size_t row, bool is_current,
       // Cursor past end of line (or the line is empty) -- a phantom cell.
       fragments.push_back({cursor_col, cursor_col + 1, "", false, true, false});
     } else {
-      fragments = SpliceRange(std::move(fragments), cursor_col, cursor_col + 1,
+      fragments = SpliceRange(std::move(fragments), cursor_col, NextCodepoint(line_text, cursor_col),
                                [](Fragment& f) { f.is_cursor = true; });
     }
   }
 
   Elements parts;
+  int column = 0;
   for (const auto& f : fragments) {
     std::string segment = (f.start_col >= line_text.size())
                                ? " "
-                               : std::string(line_text.substr(f.start_col, f.end_col - f.start_col));
+                               : ExpandTabs(line_text.substr(f.start_col, f.end_col - f.start_col), column);
     Element el = text(segment);
     if (!f.capture.empty()) el = ApplyCaptureStyle(f.capture, el);
     if (f.selected) el = el | bgcolor(kSelectionBg);
@@ -160,8 +164,17 @@ Element EditorView::OnRender() {
   size_t digits = std::to_string(total_lines).size();
   int gutter_width = static_cast<int>(digits) + 1;
 
+  // Only the rows that could end up on screen are built: `frame` below keeps
+  // the cursor's row centered, so a full terminal height on each side of it is
+  // always enough, and the result is identical to building the whole file.
+  size_t margin = static_cast<size_t>(std::max(1, Terminal::Size().dimy));
+  size_t cursor_row = doc.cursor().row;
+  size_t first_row = cursor_row > margin ? cursor_row - margin : 0;
+  size_t end_row = std::min(total_lines, cursor_row + margin + 1);
+  size_t line_start_byte = doc.buffer().ByteOffset(first_row, 0);
+
   Elements lines;
-  for (size_t row = 0; row < total_lines; ++row) {
+  for (size_t row = first_row; row < end_row; ++row) {
     bool is_current = (row == doc.cursor().row);
     std::optional<std::pair<size_t, size_t>> match_range;
     if (find_active_ && find_has_match_ && row == find_match_row_) {
@@ -188,17 +201,20 @@ Element EditorView::OnRender() {
     // The cursor is rendered as an inverted (block-style) character spliced
     // into the colored fragments, rather than relying on the terminal's own
     // cursor, which FTXUI doesn't otherwise place for us here.
-    Element code = RenderLine(doc, row, is_current, match_range, selection_range_on_row);
+    Element code = RenderLine(doc, row, line_start_byte, is_current, match_range, selection_range_on_row);
     lines.push_back(hbox({gutter, code}));
+    line_start_byte += doc.buffer().Line(row).size() + 1;
   }
 
+  std::string_view cursor_line = doc.buffer().Line(cursor_row);
   Element content = vbox(std::move(lines)) |
-                    focusPosition(gutter_width + static_cast<int>(doc.cursor().col),
-                                  static_cast<int>(doc.cursor().row)) |
+                    focusPosition(gutter_width + DisplayColumn(cursor_line, doc.cursor().col),
+                                  static_cast<int>(cursor_row - first_row)) |
                     frame | flex;
 
   std::string status =
-      "Ln " + std::to_string(doc.cursor().row + 1) + ", Col " + std::to_string(doc.cursor().col + 1);
+      "Ln " + std::to_string(cursor_row + 1) + ", Col " +
+      std::to_string(CodepointCount(cursor_line.substr(0, doc.cursor().col)) + 1);
   Element bottom_bar = find_active_ ? RenderFindBar() : hbox({filler(), text(status) | dim, text(" ")});
 
   // The colored divider right under the tab bar is the main "you just
@@ -251,7 +267,7 @@ bool EditorView::OnEvent(Event event) {
       return true;
     }
     if (event == Event::Backspace) {
-      if (!find_query_.empty()) find_query_.pop_back();
+      find_query_.resize(PrevCodepoint(find_query_, find_query_.size()));
       FindFromScratch();
       return true;
     }
@@ -297,13 +313,22 @@ bool EditorView::OnEvent(Event event) {
   return false;
 }
 
+namespace {
+// A jump leaves the cursor on the match, so this doubles as "where the current
+// match is" -- unlike find_match_row_, it stays valid when the tab changes or
+// its file is reloaded while the find bar is open.
+size_t CursorByte(const Document& doc) {
+  return doc.buffer().ByteOffset(doc.cursor().row, doc.cursor().col);
+}
+}  // namespace
+
 void EditorView::ActivateFind() {
   if (documents_.empty()) return;
   Document* doc = documents_.Active();
   find_active_ = true;
   find_query_.clear();
   find_has_match_ = false;
-  find_origin_byte_ = doc->buffer().ByteOffset(doc->cursor().row, doc->cursor().col);
+  find_origin_byte_ = CursorByte(*doc);
   TakeFocus();
 }
 
@@ -356,16 +381,14 @@ void EditorView::FindFromScratch() {
 void EditorView::FindNext() {
   if (documents_.empty()) return;
   Document& doc = *documents_.Active();
-  size_t from = find_has_match_ ? doc.buffer().ByteOffset(find_match_row_, find_match_end_col_)
-                                 : find_origin_byte_;
+  size_t from = find_has_match_ ? CursorByte(doc) + find_query_.size() : find_origin_byte_;
   SearchAndJump(doc, from, /*forward=*/true);
 }
 
 void EditorView::FindPrev() {
   if (documents_.empty()) return;
   Document& doc = *documents_.Active();
-  size_t from = find_has_match_ ? doc.buffer().ByteOffset(find_match_row_, find_match_start_col_)
-                                 : find_origin_byte_;
+  size_t from = find_has_match_ ? CursorByte(doc) : find_origin_byte_;
   SearchAndJump(doc, from, /*forward=*/false);
 }
 

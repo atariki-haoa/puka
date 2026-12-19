@@ -86,6 +86,11 @@ std::vector<ShortcutEntry> ContextualShortcutEntries() {
       {"d / D", "Delete the selected file or folder (Explorer, focused)"},
       {"y / Y", "Confirm deletion (Explorer, prompt open)"},
       {"n / N / Esc", "Cancel deletion (Explorer, prompt open)"},
+      {"s", "Save, then close or quit (unsaved changes dialog)"},
+      {"d", "Discard changes, then close or quit (unsaved changes dialog)"},
+      {"o", "Overwrite the file with your version (changed on disk dialog)"},
+      {"r", "Reload the file, dropping your changes (changed on disk dialog)"},
+      {"Esc", "Cancel (unsaved changes and changed on disk dialogs)"},
   };
 }
 
@@ -147,16 +152,24 @@ int Application::Run() {
                            contextual_entries.end());
   auto shortcuts_popup = Make<ShortcutsPopup>(std::move(shortcut_entries), &show_shortcuts_);
 
+  confirm_dialog_ = Make<ConfirmDialog>(&show_confirm_);
+  // Exit() unwinds screen_.Loop() cleanly (restoring the terminal the same
+  // way reaching the end of Run() would) rather than the signal-based kill
+  // Ctrl+C falls back on.
+  save_flow_ = std::make_unique<SaveFlow>(
+      documents_, *confirm_dialog_, [this] { RefreshGitStatus(); }, [this] { screen_.Exit(); });
+
   RegisterCommands();
 
   auto with_diff = Modal(layout_, diff_view_, &show_diff_);
-  Component root = CatchEvent(Modal(with_diff, shortcuts_popup, &show_shortcuts_), [this](Event event) {
-    // While the popup, the diff view, the editor's find bar, or the
-    // Explorer's new-file/delete prompt is open, let it handle input
-    // directly (each closes itself on Esc, the popup also on Enter/F1)
-    // instead of letting global commands -- Esc/"toggle pane focus" in
-    // particular -- fire underneath it.
-    if (show_shortcuts_ || show_diff_) return false;
+  auto with_confirm = Modal(with_diff, confirm_dialog_, &show_confirm_);
+  Component root = CatchEvent(Modal(with_confirm, shortcuts_popup, &show_shortcuts_), [this](Event event) {
+    // While the popup, the diff view, a confirmation dialog, the editor's
+    // find bar, or the Explorer's new-file/delete prompt is open, let it
+    // handle input directly (each closes itself on Esc, the popup also on
+    // Enter/F1) instead of letting global commands -- Esc/"toggle pane focus"
+    // in particular -- fire underneath it.
+    if (show_shortcuts_ || show_diff_ || show_confirm_) return false;
     if (editor_view_->FindActive() || file_tree_view_->CreatingFile() ||
         file_tree_view_->DeletingFile()) {
       return false;
@@ -209,11 +222,7 @@ void Application::RegisterCommands() {
     if (sidebar_->ActiveView() == SidebarView::SourceControl) RefreshGitStatus();
     sidebar_->TakeFocus();
   });
-  commands_.Register("workbench.action.files.save", [this] {
-    if (auto* doc = documents_.Active()) {
-      if (doc->Save()) RefreshGitStatus();
-    }
-  });
+  commands_.Register("workbench.action.files.save", [this] { save_flow_->Save(); });
   commands_.Register("editor.action.find", [this] { editor_view_->ActivateFind(); });
   commands_.Register("editor.action.deleteLine", [this] {
     if (auto* doc = documents_.Active()) doc->DeleteLine();
@@ -227,7 +236,7 @@ void Application::RegisterCommands() {
       doc->CutSelectionOrLine();
     }
   });
-  commands_.Register("workbench.action.closeActiveEditor", [this] { documents_.CloseActive(); });
+  commands_.Register("workbench.action.closeActiveEditor", [this] { save_flow_->Close(); });
   commands_.Register("workbench.action.nextEditor", [this] { documents_.NextTab(); });
   commands_.Register("workbench.action.previousEditor", [this] { documents_.PrevTab(); });
   for (int i = 0; i < 9; ++i) {
@@ -242,25 +251,23 @@ void Application::RegisterCommands() {
   });
   commands_.Register("workbench.action.toggleShortcutsHelp",
                       [this] { show_shortcuts_ = !show_shortcuts_; });
-  // Exit() unwinds screen_.Loop() cleanly (restoring the terminal the same
-  // way reaching the end of Run() would) rather than the signal-based kill
-  // Ctrl+C falls back on.
-  commands_.Register("workbench.action.quit", [this] { screen_.Exit(); });
+  commands_.Register("workbench.action.quit", [this] { save_flow_->Quit(); });
 }
 
 void Application::StartPollThread() {
   // The thread itself never calls into libgit2 or touches the filesystem --
   // it only sleeps and wakes the main loop via the thread-safe screen_.Post(),
   // which runs the actual RefreshGitStatus() (and the GetRepoStatus() call
-  // inside it) and FileTreeView::CheckExternalChanges() back on the main/loop
-  // thread, the same thread every other git refresh and Explorer mutation
-  // already runs on. That sidesteps any question of whether GitService's
+  // inside it), FileTreeView::CheckExternalChanges() and
+  // DocumentManager::ReloadUnmodifiedFromDisk() back on the main/loop thread,
+  // the same thread every other git refresh, Explorer mutation and document
+  // edit already runs on. That sidesteps any question of whether GitService's
   // synchronous, reopen-every-call design -- or FileTree's node-rebuilding
   // RefreshChildren() -- is safe to invoke concurrently with itself/the UI.
   poll_thread_ = std::thread([this] {
     std::unique_lock<std::mutex> lock(poll_mutex_);
     while (!poll_cv_.wait_for(lock, kPollInterval, [this] { return poll_stop_.load(); })) {
-      // Post(Closure) alone runs the two refreshes but does NOT mark FTXUI's
+      // Post(Closure) alone runs the refreshes but does NOT mark FTXUI's
       // frame dirty -- App::Internal::HandleTask only clears frame_valid_ on
       // its Event branch, not its Closure branch, so Draw() would silently
       // no-op without this. PostEvent(Event::Custom) is FTXUI's own idiom for
@@ -269,6 +276,7 @@ void Application::StartPollThread() {
       screen_.Post([this] {
         RefreshGitStatus();
         file_tree_view_->CheckExternalChanges();
+        documents_.ReloadUnmodifiedFromDisk();
         screen_.PostEvent(Event::Custom);
       });
     }
